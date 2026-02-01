@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Video Salas</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{background:#0b0f1a;color:white;font-family:sans-serif;text-align:center}
+input,button{padding:8px;margin:4px}
+#videos{display:flex;flex-wrap:wrap;justify-content:center}
+video{width:240px;margin:5px;border-radius:8px;background:black}
+#chat{background:#111;height:120px;overflow:auto;margin:6px;padding:4px}
+</style>
+</head>
+<body>
+
+<h2>🎥 Video Salas</h2>
+
+<div id="menu">
+<input id="name" placeholder="Nombre"><br>
+<input id="room" placeholder="Código de sala"><br>
+<button onclick="create()">Crear</button>
+<button onclick="join()">Unirse</button>
+</div>
+
+<div id="app" hidden>
+<button onclick="shareScreen()">🖥️ Compartir pantalla</button>
+<div id="videos">
+<video id="local" autoplay muted></video>
+</div>
+
+<div id="chat"></div>
+<input id="msg"><button onclick="sendChat()">Enviar</button>
+</div>
+
+<script>
+let userId, roomCode;
+let peers = {};
+let stream;
+
+navigator.mediaDevices.getUserMedia({video:true,audio:true})
+.then(s=>{
+stream = s;
+local.srcObject = s;
+});
+
+function create(){ start("/create"); }
+function join(){ start("/join"); }
+
+function start(url){
+roomCode = room.value;
+
+fetch(url,{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({room:roomCode, name:name.value})
+})
+.then(r=>r.json())
+.then(d=>{
+if(d.error){ alert(d.error); return; }
+userId = d.uid;
+menu.hidden = true;
+app.hidden = false;
+poll();
+});
+}
+
+function poll(){
+fetch("/poll",{
+headers:{
+"User-ID": userId,
+"Room-Code": roomCode
+}
+})
+.then(r=>r.json())
+.then(msgs=>{
+msgs.forEach(m=>{
+if(m.join) createPeer(m.join, true);
+if(m.from) handleSignal(m.from, m.data);
+if(m.chat){
+chat.innerHTML += `<div>${m.chat}</div>`;
+chat.scrollTop = chat.scrollHeight;
+}
+});
+setTimeout(poll,500);
+});
+}
+
+function createPeer(id, offer){
+const pc = new RTCPeerConnection();
+peers[id] = pc;
+
+stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+
+pc.ontrack = e=>{
+const v = document.createElement("video");
+v.autoplay = true;
+v.srcObject = e.streams[0];
+videos.appendChild(v);
+};
+
+pc.onicecandidate = e=>{
+if(e.candidate){
+sendSignal(id,{ice:e.candidate});
+}
+};
+
+if(offer){
+pc.createOffer().then(o=>{
+pc.setLocalDescription(o);
+sendSignal(id,{offer:o});
+});
+}
+}
+
+function handleSignal(from,data){
+let pc = peers[from];
+if(!pc) pc = createPeer(from,false);
+
+if(data.offer){
+pc.setRemoteDescription(data.offer);
+pc.createAnswer().then(a=>{
+pc.setLocalDescription(a);
+sendSignal(from,{answer:a});
+});
+}
+if(data.answer) pc.setRemoteDescription(data.answer);
+if(data.ice) pc.addIceCandidate(data.ice);
+}
+
+function sendSignal(target,data){
+fetch("/signal",{
+method:"POST",
+headers:{
+"Content-Type":"application/json",
+"User-ID": userId,
+"Room-Code": roomCode
+},
+body:JSON.stringify({target,data})
+});
+}
+
+function sendChat(){
+fetch("/chat",{
+method:"POST",
+headers:{
+"Content-Type":"application/json",
+"User-ID": userId,
+"Room-Code": roomCode
+},
+body:JSON.stringify({msg:msg.value})
+});
+msg.value="";
+}
+
+function shareScreen(){
+navigator.mediaDevices.getDisplayMedia({video:true}).then(s=>{
+stream = s;
+local.srcObject = s;
+});
+}
+</script>
+
+</body>
+</html>
+
